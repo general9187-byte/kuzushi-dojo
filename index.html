@@ -74,6 +74,35 @@ body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:50;bac
 .seg button.sel{background:linear-gradient(180deg,#ffd868,#e0a830)}
 #banner,#pop{font-weight:900}
 </style>
+<style>
+/* 日本語の可読性とタッチ対象を維持。画質用レイヤーは入力を受けない */
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #7cf7ff;outline-offset:3px;box-shadow:0 0 0 5px #0b142b}
+button{font-variant-numeric:tabular-nums}
+button:enabled{transition-property:box-shadow,filter,transform;transition-duration:.12s}
+button:enabled:active{filter:brightness(1.12)}
+:root[data-vq="0"] :is(.panel,.act,.ctl,#sheet,#mn,#score,#info,.pnl,#turn){backdrop-filter:none;-webkit-backdrop-filter:none}
+@media(prefers-reduced-motion:reduce){
+ .logo,.panel,.btn,.mbtn,.blink,#turn,.yq-up,.card,.ctl,.act,.seg,.crd,.mini{animation:none!important;transition:none!important}
+}
+.panel{overflow-y:auto;justify-content:safe center;touch-action:pan-y}
+.panel>*{flex-shrink:0}
+#title{background:radial-gradient(ellipse at 50% 18%,#9d4b3847,transparent 49%),linear-gradient(160deg,#180e25ed,#190f20b8 55%,#070c19e8);backdrop-filter:blur(2px)}
+#title .logo,#result .logo{color:#ffebba;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;letter-spacing:.1em;font-weight:900;background:linear-gradient(#fffcdb 20%,#ffdf90 64%,#fa9c52);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent;text-shadow:none;filter:drop-shadow(0 3px 0 #351323) drop-shadow(0 5px 12px #fc794666)}
+#title .logo small{-webkit-text-fill-color:#ffe2a2;font:700 14px/1.5 system-ui;letter-spacing:.23em}
+#modeHelp{opacity:1;text-shadow:0 1px 4px #000;font-size:14px}
+.btn,.seg{border:1px solid #f4d8a1;border-radius:8px;box-shadow:0 4px 0 #120c19,0 7px 18px #0005,inset 0 2px #fff3}
+.btn:not(.sub){background:linear-gradient(120deg,#ffffff0c 22%,transparent 22.3% 83%,#fff1 83.3%),linear-gradient(#d64632,#a61e1d)}
+.btn.sub,.seg button{background:linear-gradient(120deg,#34233b,#211831)}
+.seg button.sel{background:linear-gradient(130deg,#ffe8ad,#e7aa52);color:#291711}
+@media(max-height:520px){#title,.panel{padding:10px;gap:6px}.panel .logo{font-size:31px}.panel .logo small{font-size:12px}.seg button,.btn,.btn.sub{padding:7px 8px;font-size:15px}#modeHelp{font-size:12px}.panel #err:empty{display:none}}
+#title{background:repeating-radial-gradient(ellipse 24px 14px at 8% 12%,#ffe9b708 0 1px,transparent 1px 8px),linear-gradient(165deg,#192b2bef,#2b1718ce,#131e21e8)}
+#title .btn:not(.sub){background:linear-gradient(125deg,#216364,#103f42)}
+#title #bSolo{background:linear-gradient(125deg,#d65632,#ae291a)}
+#turn.me{background:linear-gradient(115deg,#c84025,#8d251b);border:1px solid #ffd591}
+#hud{background:linear-gradient(#190f19a1,transparent 23%,transparent 79%,#190c13a8)}
+#hint{opacity:1;text-shadow:0 2px 3px #130803}
+
+</style>
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -131,7 +160,258 @@ const GRAV=22;
 /* ================= three.js 基本 ================= */
 const canvas=$('c');
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio,2.5));
+/* 画質設定：0=軽量 / 1=標準 / 2=高画質。保存・入力・進行には介入しない。 */
+const YQ_VISUALS=(()=>{
+ const QUALITY={mode:'auto',dpr:[1,1.5,2.25],shadow:[512,1024,2048],particles:[.22,.58,1],post:true};
+ const T=THREE,screen=renderer.domElement,reduce=matchMedia('(prefers-reduced-motion: reduce)');
+ const cores=navigator.hardwareConcurrency||6,mem=navigator.deviceMemory||6;
+ let level=QUALITY.mode==='auto'?(cores<=4||mem<=3?0:cores<=6||mem<=4?1:2):QUALITY.mode;
+ let light,last=0,slow=0,warmup=36,ready=false,broken=false;
+ const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d'),point=new T.Vector3();
+ canvas.setAttribute('aria-hidden','true');canvas.style.cssText='position:fixed;inset:0;width:100%;height:100%;pointer-events:none';
+ screen.after(canvas);
+ let w=0,h=0,scale=1,t=0,count=1,view;
+ function quality(){
+   const cap=QUALITY.dpr[level], ratio=Math.min(cap,devicePixelRatio||1,Math.max(.85,Math.sqrt([1200000,2400000,4400000][level]/(innerWidth*innerHeight))));
+   if(renderer.getPixelRatio()!==ratio)renderer.setPixelRatio(ratio);
+   count=QUALITY.particles[level];document.documentElement.dataset.vq=level;
+   if(light){
+     const sz=Math.min(shadowMax,QUALITY.shadow[level]);
+     if(light.shadow.mapSize.x!==sz){
+       light.shadow.mapSize.set(sz,sz);
+       if(light.shadow.map)light.shadow.map.setSize(sz,sz);
+     }
+     light.shadow.camera.updateProjectionMatrix();
+   }
+   scale=Math.min(1.65,ratio);w=innerWidth;h=innerHeight;
+   canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
+   ctx.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
+ }
+ const shadowMax=2048;
+ quality();
+ // 装飾専用の固定シード。ゲームの乱数列から独立。
+ let seed=0x766973;
+ function noise(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+ const tiles=new Map();
+ // Three.js の通常の生成時には UUID に乱数が使われる。固定版の描画用テクスチャだけ別のIDを割り当てる。
+ let serial=-5000;
+ function texture(c,color=true){
+   const id=serial--,tex=Object.create(T.CanvasTexture.prototype);
+   Object.assign(tex,{id,uuid:'yq-t'+id,isTexture:true,isCanvasTexture:true,isRenderTargetTexture:false,needsPMREMUpdate:false,name:'YQ'+id,channel:0,
+    mapping:T.UVMapping,wrapS:T.RepeatWrapping,wrapT:T.RepeatWrapping,magFilter:T.LinearFilter,
+    minFilter:T.LinearMipmapLinearFilter,format:T.RGBAFormat,internalFormat:null,type:T.UnsignedByteType,
+    anisotropy:Math.min(level?4:1,renderer.capabilities.getMaxAnisotropy()),mipmaps:[],offset:new T.Vector2(),
+    repeat:new T.Vector2(1,1),center:new T.Vector2(),rotation:0,matrix:new T.Matrix3(),matrixAutoUpdate:true,
+    generateMipmaps:true,flipY:true,unpackAlignment:4,premultiplyAlpha:false,version:1,userData:{},onUpdate:null});
+   if(T.Source){
+     tex.source=Object.assign(Object.create(T.Source.prototype),{id,uuid:'yq-s'+id,isSource:true,data:c,version:1});
+     tex.colorSpace=color?T.SRGBColorSpace:T.NoColorSpace;
+   }else{tex.image=c;tex.encoding=T.LinearEncoding;}
+   return tex;
+ }
+ function paint(key,n,draw,relief=false){
+   if(tiles.has(key))return tiles.get(key);
+   const c=document.createElement('canvas');c.width=c.height=n;
+   const g=c.getContext('2d',{willReadFrequently:true});draw(g,n);
+   let normal=null;
+   if(relief&&level){
+     const pixels=g.getImageData(0,0,n,n).data,hm=new Float32Array(n*n);
+     for(let i=0;i<hm.length;i++)hm[i]=(pixels[4*i]+pixels[4*i+1]*2+pixels[4*i+2])/4;
+     const bump=document.createElement('canvas');bump.width=bump.height=n;
+     const b=bump.getContext('2d'),img=b.createImageData(n,n),p=img.data;
+     for(let i=0;i<hm.length;i++){
+       const x=i%n,a=(hm[i+(x? -1:n-1)]-hm[i+(x<n-1?1:1-n)])*.019,
+        d=(hm[(i+n)%hm.length]-hm[(i+hm.length-n)%hm.length])*.019,u=127/Math.sqrt(1+a*a+d*d);
+       p.set([128+a*u,128+d*u,128+u,255],4*i);
+     }
+     b.putImageData(img,0,0);normal=texture(bump,false);
+   }
+   const r={map:texture(c),normal};tiles.set(key,r);return r;
+ }
+ function grain(g,n,amount){
+   const im=g.getImageData(0,0,n,n),p=im.data;
+   for(let i=0;i<p.length;i+=4){let a=(noise()-.5)*amount;p[i]+=a;p[i+1]+=a;p[i+2]+=a}
+   g.putImageData(im,0,0);
+ }
+ // GLBの頂点位置・法線・面順は維持し、面の向きに合わせてUVだけを補う。
+ const mapped=new WeakSet();
+ function surface(o,r,sx,sy=sx,strength=.32,provided=false){
+   const m=o.material,geo=o.geometry;
+   if(!provided&&!mapped.has(geo)){
+     const {position:p,normal:n}=geo.attributes,uv=new Float32Array(p.count*2);
+     for(let i=0;i<p.count;i++){
+       let x=p.getX(i),y=p.getY(i),z=p.getZ(i),ny=n?Math.abs(n.getY(i)):1,nx=n?Math.abs(n.getX(i)):0,nz=n?Math.abs(n.getZ(i)):0;
+       uv[i*2]=(nx>ny&&nx>nz?z:x)/sx;uv[i*2+1]=(ny>=nx&&ny>=nz?-z:y)/sy;
+     }
+     geo.setAttribute('uv',new T.BufferAttribute(uv,2));mapped.add(geo);
+   }
+   m.map=r.map;
+   if(level&&r.normal&&m.normalScale){m.normalMap=r.normal;m.normalScale.set(strength,strength)}
+   m.needsUpdate=true;
+ }
+ function at(x,y,z){
+   point.set(x,y,z).project(view);
+   if(point.z>=1||point.z< -1||Math.abs(point.x)>1.5||Math.abs(point.y)>1.5)return null;
+   return [(point.x+1)*w*.5,(1-point.y)*h*.5];
+ }
+ const lamps=new Map();
+ function glow(x,y,r,rgb,a=1,stretch=1){
+   if(!level||r<.45||a<=0)return;
+   let c=lamps.get(rgb);
+   if(!c){
+     c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d'),s=g.createRadialGradient(64,64,0,64,64,64);
+     for(const [i,v] of [[0,1],[.09,.74],[.26,.33],[.58,.1],[1,0]])s.addColorStop(i,'rgba('+rgb+','+v+')');
+     g.fillStyle=s;g.fillRect(0,0,128,128);lamps.set(rgb,c);
+   }
+   ctx.globalAlpha=Math.min(1,a);ctx.drawImage(c,x-r*stretch,y-r,2*r*stretch,2*r);ctx.globalAlpha=1;
+ }
+ // WebGL2 の時だけ、描画済みの色を1回コピーして1パスで処理する。HUDは対象外。
+ let pass=null;
+ screen.addEventListener('webglcontextrestored',()=>{pass=null});
+ function grade(){
+   if(!renderer.capabilities.isWebGL2)return;
+   const gl=renderer.getContext(),W=screen.width,H=screen.height;
+   if(!W||!H||gl.isContextLost())return;
+   if(!pass){
+     const prog=gl.createProgram();
+     function shader(type,src){
+       const obj=gl.createShader(type);gl.shaderSource(obj,src);gl.compileShader(obj);
+       gl.attachShader(prog,obj);gl.deleteShader(obj);
+     }
+     shader(gl.VERTEX_SHADER,`#version 300 es
+     out vec2 uv;
+     void main(){uv=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(uv*2.-1.,0.,1.);}`);
+     shader(gl.FRAGMENT_SHADER,`#version 300 es
+     precision highp float;
+     uniform sampler2D frame; in vec2 uv;out vec4 frag;
+     void main(){
+       vec2 px=1./vec2(textureSize(frame,0)),p=uv-.5;
+       float edge=smoothstep(.08,.5,dot(p,p));
+       vec2 off=p*px*edge*.92;
+       vec3 c=texture(frame,uv).rgb;
+       c.r=texture(frame,uv+off).r;c.b=texture(frame,uv-off).b;
+       
+       vec2 stepUV=px*vec2(3.,3.);
+       vec3 halo=(texture(frame,uv+stepUV).rgb+texture(frame,uv-stepUV).rgb+texture(frame,uv+vec2(stepUV.x,-stepUV.y)).rgb+texture(frame,uv+vec2(-stepUV.x,stepUV.y)).rgb)*.25;
+       c+=max(halo-.77,vec3(0.))*.22;c=mix(c,halo,edge*edge*.64);
+       float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))-.5;
+       frag=vec4(c*(1.-edge*.11)+grain*.012,1.);
+     }`);
+     gl.linkProgram(prog);
+     if(!gl.getProgramParameter(prog,gl.LINK_STATUS)){gl.deleteProgram(prog);QUALITY.post=false;return}
+     pass={prog,tex:gl.createTexture()};
+   }
+   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,pass.tex);
+   if(pass.w!==W||pass.h!==H){
+     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,W,H,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+     pass.w=W;pass.h=H;
+   }
+   gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,W,H);
+   gl.bindVertexArray(null);gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.disable(gl.CULL_FACE);
+   gl.useProgram(pass.prog);gl.drawArrays(gl.TRIANGLES,0,3);renderer.resetState();
+ }
+
+ function wood(){
+   return paint('grain',384,(g,n)=>{
+     g.fillStyle='#fcefdc';g.fillRect(0,0,n,n);
+     for(let y=0;y<n;y+=.85){
+       g.beginPath();
+       for(let x=0;x<=n;x+=3){
+         const a=x/n*Math.PI*2,b=y/n*Math.PI*2;
+         const v=y+5*Math.sin(a*2+b)+2*Math.sin(a+b*3)+.45*Math.cos(a*5+b)+14*Math.sin(b)*Math.exp(-(((x-190)/49)**2+((y-184)/63)**2));
+         g.lineTo(x,v);
+       }
+       g.strokeStyle='rgba(106,49,14,'+(.035+noise()**3*.36)+')';g.lineWidth=.4+noise()*1.25;g.stroke();
+     }
+     for(let i=0;i<2400;i++){g.fillStyle=noise()<.5?'#74381815':'#fff9e541';g.fillRect(noise()*n,noise()*n,2+noise()*34,.65)}
+     grain(g,n,11);
+   },true);
+ }
+ let occlusion,ao,stamp,prior='';
+ function init(){
+   light.shadow.bias=-.00023;light.shadow.normalBias=.009;
+   Object.assign(light.shadow.camera,{left:-5,right:5,top:6,bottom:-5});light.shadow.camera.updateProjectionMatrix();
+   scene.background.setHex(0x17262b);scene.fog.color.setHex(0x17262b);scene.fog.near=7;scene.fog.far=22;
+   renderer.toneMappingExposure=1.04;warm.intensity=12;
+   const base=wood();
+   surface(table,base,5,2.4,.3);table.material.color.setHex(0x784638);table.material.roughness=.45;
+   const c=document.createElement('canvas');c.width=c.height=192;ao=c.getContext('2d');occlusion=texture(c,false);
+   occlusion.generateMipmaps=false;occlusion.minFilter=T.LinearFilter;occlusion.wrapS=occlusion.wrapT=T.ClampToEdgeWrapping;
+   stamp=document.createElement('canvas');stamp.width=stamp.height=64;
+   const b=stamp.getContext('2d'),r=b.createRadialGradient(32,32,2,32,32,32);
+   r.addColorStop(0,'#000a');r.addColorStop(.5,'#0006');r.addColorStop(1,'#0000');b.fillStyle=r;b.fillRect(0,0,64,64);
+   for(const sc of gltf.scenes)for(const child of sc.children)child.traverse(o=>{
+     if(!o.isMesh)return;const m=o.material,n=m.name;
+     if(!/Board walnut|Piece maple|Jenga cedar|Wood endgrain/.test(n))return;
+     const board=child.name.startsWith('Board');
+     surface(o,base,board?2.5:1.2,board?1.55:.52,.38);
+     m.roughness=board?.28:.47;m.metalness=board?.06:0;
+     if(n==='Piece maple')m.color.setHex(0xffdd9b);
+     if(n==='Jenga cedar')m.color.setHex(0xf6bd7e);
+     if(board){
+       m.customProgramCacheKey=()=>'yqContact1';
+       m.onBeforeCompile=s=>{
+         s.uniforms.contact={value:occlusion};
+         s.vertexShader='varying vec2 vContact;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvContact=(modelMatrix*vec4(position,1.)).xz/5.+.5;');
+         s.fragmentShader='uniform sampler2D contact; varying vec2 vContact;\n'+s.fragmentShader.replace('#include <map_fragment>','#include <map_fragment>\ndiffuseColor.rgb*=mix(.32,1.,texture2D(contact,vContact).r);');
+       };
+     }
+   });
+ }
+ function before(){
+   if(!boards[mode])return;
+   const top=boards[mode].top;
+   let id=mode;
+   for(const p of pieces){
+     const a=p.obj.position;
+     if(p.obj.visible&&a.y<top+.8)id+=','+p.i+':'+Math.round(a.x*60)+','+Math.round(a.z*60)+','+Math.round(a.y*30);
+   }
+   if(prior===id)return;prior=id;
+   ao.fillStyle='#fff';ao.fillRect(0,0,192,192);
+   for(const p of pieces){
+     const a=p.obj.position,d=Math.max(0,a.y-top-p.s.half.y);
+     if(!p.obj.visible||d>.62||a.y<top-.1)continue;
+     ao.save();ao.translate(96+a.x*38.4,96-a.z*38.4);
+     const v=point.set(1,0,0).applyQuaternion(p.obj.quaternion);
+     ao.rotate(Math.atan2(-v.z,v.x));ao.globalAlpha=.91*(1-d/.62);
+     const rx=(p.s.half.x+.12+d*.3)*48,ry=(p.s.half.z+.12+d*.3)*48;
+     ao.drawImage(stamp,-rx,-ry,2*rx,2*ry);ao.restore();
+   }
+   occlusion.needsUpdate=true;
+ }
+ function after(){
+   if(!level||reduce.matches)return;
+   for(let i=0;i<24*count;i++){
+     const x=w*(.5+.48*Math.sin(i*32.14+t*.04)),y=h*(.5+.5*Math.cos(i*7.29+t*.08));
+     if(x<w*.16||x>w*.84||y<h*.18)glow(x,y,2+i%4,'255,206,135',.25);
+   }
+ }
+
+ function draw(scene3,camera3){
+   if(broken)return renderer.render(scene3,camera3);
+   const now=performance.now(),dt=now-last;last=now;view=camera3;t=reduce.matches?0:now*.001;
+   try{
+     if(!ready){light=sun;quality();init();ready=true}
+     if(w!==innerWidth||h!==innerHeight)quality();
+     if(QUALITY.mode==='auto'&&level>0&&!document.hidden&&warmup--<0&&dt>0&&dt<500){
+       slow=Math.max(0,slow+(dt>23?1:-.65));
+       if(slow>26){level--;slow=0;warmup=40;quality()}
+     }
+     before();
+   }catch(e){broken=true;console.warn('画質設定を簡略化',e);canvas.hidden=true}
+   renderer.render(scene3,camera3);
+   if(broken)return;
+   try{
+     if(level===2&&QUALITY.post)grade();
+     ctx.clearRect(0,0,w,h);ctx.save();ctx.globalCompositeOperation='source-over';after();ctx.restore();
+   }catch(e){broken=true;canvas.hidden=true;console.warn('追加演出を停止',e)}
+ }
+ return {draw,get dpr(){return Math.min(2.5,renderer.getPixelRatio())}};
+})();
+
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.18;renderer.outputColorSpace=THREE.SRGBColorSpace;
 const scene=new THREE.Scene();
@@ -262,7 +542,7 @@ function updateCam(dt){
   camera.lookAt(cam.tx,cam.ty,cam.tz);cam.shake=Math.max(0,sh-dt*1.2);
 }
 function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.fov=w/h<.8?58:46;camera.updateProjectionMatrix();
-  const fx=$('fx');fx.width=w;fx.height=h;}
+  const fx=$('fx');fx.width=Math.round(w*YQ_VISUALS.dpr);fx.height=Math.round(h*YQ_VISUALS.dpr);fx.getContext('2d').setTransform(fx.width/w,0,0,fx.height/h,0,0);}
 addEventListener('resize',resize);resize();
 
 /* ================= ゲーム状態 ================= */
@@ -578,7 +858,7 @@ function step(dtReal){
   if(phase==='title'||phase==='lobby'||phase==='result'||phase==='rank'){cam.yaw+=dtReal*.12;}
   if(mode==='jenga'&&phase!=='title'){cam.tyT=1.3+Math.max(1.2,(topLayer()+1)*layerH()*.5);}
   updateCam(dtReal);drawFx(dtReal);
-  if(!window.NOREND)renderer.render(scene,camera);
+  if(!window.NOREND)YQ_VISUALS.draw(scene,camera);
 }
 let simAcc=0,nextBeat=0,lastT=performance.now();
 function loop(tm){requestAnimationFrame(loop);const d=Math.min(.1,(tm-lastT)/1000);lastT=tm;if(gltf)step(d);}
@@ -770,7 +1050,7 @@ function sfx(k,n=1){if(!AC)return;
 const vib=p=>{try{navigator.vibrate&&navigator.vibrate(p);}catch(e){}};
 
 /* ---- デバッグ・テスト用 ---- */
-window.G={screenOf(i,dy=0){const v=pieces[i].obj.position.clone();v.y+=pieces[i].s.half.y;v.project(camera);return [(v.x+1)/2*innerWidth,(1-v.y)/2*innerHeight+dy];},raw(){for(const p of pieces){p.obj.position.copy(p.s.pos);p.obj.quaternion.copy(p.s.quat);}updateCam(.5);renderer.render(scene,camera);},get pieces(){return pieces},get settleSteps(){return settleSteps},get held(){return held},get dbg(){return {turnEnding,failed,calmT,authority,turn}},get phase(){return phase},cam,
+window.G={screenOf(i,dy=0){const v=pieces[i].obj.position.clone();v.y+=pieces[i].s.half.y;v.project(camera);return [(v.x+1)/2*innerWidth,(1-v.y)/2*innerHeight+dy];},raw(){for(const p of pieces){p.obj.position.copy(p.s.pos);p.obj.quaternion.copy(p.s.quat);}updateCam(.5);YQ_VISUALS.draw(scene,camera);},get pieces(){return pieces},get settleSteps(){return settleSteps},get held(){return held},get dbg(){return {turnEnding,failed,calmT,authority,turn}},get phase(){return phase},cam,
   tick(n=1,dt=1/60){for(let i=0;i<n;i++)step(dt);},
   info(){return {phase,turn,wobble,takenN,combo,score,tension,placing:!!placing}},
   grab(i,dx,dz,frames=120){const p=pieces[i];const pt=p.obj.position.clone();pt.y+=p.s.half.y;
